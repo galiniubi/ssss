@@ -1,0 +1,75 @@
+from time import sleep
+# 导入boot.py里所有全局变量、电机、PID、串口
+from boot import *
+
+# ================= 主循环 =================
+while True:
+    pos, vals = get_pos()
+    black = [i for i in range(5) if vals[i] > TH[i]]
+
+    # ---------------- 脱线处理 ----------------
+    if pos is None:
+        lost_counter += 1
+        pid.clear()
+        # 短时脱线：小幅修正前进
+        if lost_counter < lost_max_threshold:
+            motor(300 + 120 * last_dir, 300 - 120 * last_dir)
+        else:
+            # 长时间完全脱线=直角冲出去，调用掉头函数自救
+            turn_back(last_dir)
+            lost_counter = 0
+        sleep(0.01)
+        continue
+    else:
+        lost_counter = 0
+
+    last_dir = 1 if pos > 0 else -1
+
+    # ---------------- 直角检测 ----------------
+    left_corner = (len(black) == 0)
+    right_corner = False
+    if left_corner:
+
+       pid.clear()
+
+       left_corner_turn()
+
+       pid.clear()
+
+       continue
+    corner_detect = left_corner or right_corner
+
+    if corner_detect:
+        corner_counter += 1
+    else:
+        corner_counter = max(0, corner_counter - 2)
+
+    is_corner = corner_counter > 2
+
+    # ---------------- 控制策略 ----------------
+    err = pos
+
+    if is_corner:
+        speed = CURVE_SPEED
+        gain = PID_GAIN_CURVE
+        pid.clear()
+    else:
+        speed = BASE_SPEED
+        gain = PID_GAIN_STRAIGHT
+
+    err *= gain
+    output = pid.compute(err)
+    
+    if output < -150:      # 负输出表示右转（按你当前权重方向）
+          speed -= 100
+    
+    left = speed - output
+    right = speed + output
+    if left > right:
+        left *= 1.25
+
+    left = max(-100, min(1023, int(left)))
+    right = max(-100, min(1023, int(right)))
+
+    motor(left, right)
+    sleep(0.01)
